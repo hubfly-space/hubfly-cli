@@ -415,13 +415,16 @@ hubfly projects --org team-slug</code></pre>
                         <h3 class="font-semibold">Deploy</h3>
                         <p class="mt-2 text-sm leading-6 text-ink/66">
                             Build locally, stream the image to a regional
-                            service, and wait for the deployment.
+                            service, and wait for the deployment. New projects
+                            are global: add regions with
+                            <code class="font-mono">--project gpj_…</code>.
                         </p>
                         <pre
                             class="mt-4 overflow-x-auto rounded bg-paper p-3 font-mono text-sm"
                         ><code>hubfly deploy
 hubfly deploy advanced
-hubfly deploy --project api --region eu-1 --yes</code></pre>
+hubfly deploy --project api --region eu-1 --yes
+hubfly deploy --project gpj_… --region eu-1 --yes</code></pre>
                     </article>
 
                     <article
@@ -513,8 +516,9 @@ hubfly rt tail chat</code></pre>
                     >
                         <h3 class="font-semibold">Object Storage</h3>
                         <p class="mt-2 text-sm leading-6 text-ink/66">
-                            Create S3-compatible buckets, move files, and issue
-                            scoped access keys for your apps.
+                            Create S3-compatible buckets in a global project,
+                            move files, and issue scoped access keys for your
+                            apps.
                         </p>
                         <pre
                             class="mt-4 overflow-x-auto rounded bg-paper p-3 font-mono text-sm"

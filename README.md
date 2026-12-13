@@ -180,8 +180,9 @@ hubfly rt delete chat                                              # type the na
 
 `create` reads the sizes from the managed catalog, quotes the price from the
 pricing endpoint (`$x.xx/month`, billed hourly), asks for confirmation unless
-`--yes` is given, creates the server (in a new managed project with
-`--project new`; HubFly chooses the region of managed projects) and waits for the operation with a progress spinner. Pass
+`--yes` is given, creates the server (with `--project new`, in a new global
+project; HubFly places managed services, so there is no region to pick;
+`--project gpj_…` adds it to an existing global project) and waits for the operation with a progress spinner. Pass
 `--no-wait` to return right away, `--cpu`/`--memory` for a custom size and
 `--app <name>` to name the first app (default `production`).
 
@@ -487,8 +488,9 @@ hubfly db bind remove app-db <bindingId> --yes
 ```
 
 Creation shows a price quote and asks for confirmation; scripts must pass
-`--yes`. Pick an existing managed project with `--project <id|name>`, or create
-one with `--project new [--project-name <name>]`. MySQL defaults to the smallest
+`--yes`. Pick an existing managed project with `--project <id|name>`, add the
+database to a global project with `--project gpj_…`, or create a new global
+project with `--project new [--project-name <name>]`. MySQL defaults to the smallest
 preset with at least 1 GiB of RAM. The default database is `app` (override with
 `--database` for PostgreSQL/MySQL); the admin username is fixed to `admin`.
 `--no-wait` returns when creation is accepted; `--timeout` limits the wait.
@@ -627,8 +629,8 @@ and libSQL has no users, sessions, insights or configuration.
 `hubfly storage` manages HubFly Object Storage: S3-compatible buckets, objects,
 scoped access keys, published assets and video encoding. Storage projects are
 regional: you pick a region that offers Object Storage when you create one.
-`<project>` is a Storage project id or name; `--project` may be omitted when you
-have exactly one Storage project, or set `HUBFLY_STORAGE_PROJECT`. Object paths
+`<project>` is a Storage project id or name, or a global project id (`gpj_…`)
+holding Storage; `--project` may be omitted when you have exactly one Storage project, or set `HUBFLY_STORAGE_PROJECT`. Object paths
 are `<bucket>/<key>`. Commands that print data accept `--json`.
 
 ```bash
@@ -638,6 +640,11 @@ hubfly storage info media                            # S3 endpoint, state, usage
 hubfly storage usage media                           # used/quota, egress and encoding per day (30 days)
 hubfly storage delete media                          # type the name to confirm, or --yes
 ```
+
+`hubfly storage create` creates a global project named `<name>` with Storage in
+the chosen region; `storage list` shows it next to legacy Storage projects. `hubfly
+storage delete` on it deletes the global project, provided it holds nothing
+else (otherwise delete the Storage from the project canvas in the Dashboard).
 
 Deleting a Storage project revokes its access keys at once; its buckets and
 objects are removed after the region's recovery window.
@@ -886,7 +893,7 @@ hubfly deploy --config ./ops/hubfly.build.json --builder-version v1.7.1 --yes
 
 Important flags:
 
-- `--project`: existing project id/name, or `new`
+- `--project`: existing project id/name, a global project id (`gpj_…`, with `--region`), or `new`
 - `--region`: required for non-interactive new-project deploys
 - `--yes`: required in non-interactive/scripted deploys after reviewing the diff
 - `--config`: custom `hubfly.build.json` path or project directory
@@ -911,6 +918,8 @@ hubfly deploy --project my-api --region eu-1 --config ./hubfly.build.json --yes
 ```
 
 Use `--detach` when a script only needs to upload the image and let Hubfly finish deployment in the background.
+
+**New projects are global.** When a deploy (or `hubfly stack up`) creates a project, it creates a global project (one project across regions) with a Cell in the chosen region, and binds `hubfly.build.json` to that Cell. Deploy to another region of it with `hubfly deploy --project gpj_… --region <region>`. Managed databases, realtime and stream servers and Storage created with a new project are global projects too. Web Analytics and Mail still create classic projects. Global projects need a full account token (`hubfly login`): scoped or machine tokens get `GLOBAL_PROJECT_SCOPED_TOKEN`. On a Dashboard without global projects the CLI falls back to a classic project.
 
 `hubfly deploy plan` (add `--json` for machine output) is a dry run: it never creates a project or rewrites `hubfly.build.json`.
 

@@ -686,7 +686,16 @@ func fetchBoxNics(token, projectID, boxID string) ([]BoxNic, error) {
 	return payload, nil
 }
 
+// createProjectForDeploy creates a global project with a Cell child in
+// regionID and returns the child (the project id deploys take). Servers
+// without global projects get a classic Cell project.
 func createProjectForDeploy(token, name, regionID, orgID string) (project, error) {
+	return createGlobalProjectWith(token, name, orgID,
+		globalChildRequest{Type: "cell", RegionID: regionID},
+		func() (project, error) { return createClassicCellProject(token, name, regionID, orgID) })
+}
+
+func createClassicCellProject(token, name, regionID, orgID string) (project, error) {
 	var payload project
 	body := map[string]string{
 		"name":     name,

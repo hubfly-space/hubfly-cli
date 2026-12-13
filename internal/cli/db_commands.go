@@ -19,6 +19,7 @@ const dbUsageText = `Managed Databases (PostgreSQL, MySQL and SQLite/libSQL oper
                    [--database <name>]
                    [--private] [--allow <cidr>]... [--allow-my-ip]
                    [--yes] [--no-wait] [--timeout <duration>] [--json]
+                   (a new project is a global project; --project gpj_… adds the database to one)
   hubfly db delete <db> [--yes] [--wait]
   hubfly db start|stop|restart <db> [--no-wait] [--json]
   hubfly db resize <db> [--size <preset>|--cpu <n> --memory <mib>] [--storage <gib>] [--restart] [--yes] [--no-wait] [--json]
