@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Object Storage (Dashboard API under /api/v1/projects/{projectId}/storage).
@@ -230,7 +232,16 @@ func fetchStorageRegions(token string) ([]storageRegion, error) {
 	return payload, err
 }
 
+// createStorageProject creates a global project with a Storage child in
+// regionID and returns the child. Servers without global projects get a
+// classic Storage project.
 func createStorageProject(token, name, regionID, organizationID string) (project, error) {
+	return createGlobalProjectWith(token, name, organizationID,
+		globalChildRequest{Type: "storage", RegionID: regionID},
+		func() (project, error) { return createClassicStorageProject(token, name, regionID, organizationID) })
+}
+
+func createClassicStorageProject(token, name, regionID, organizationID string) (project, error) {
 	body := map[string]any{"name": name, "type": "storage", "regionId": regionID}
 	if organizationID != "" {
 		body["organizationId"] = organizationID
@@ -240,7 +251,29 @@ func createStorageProject(token, name, regionID, organizationID string) (project
 	return normalizeProject(payload), err
 }
 
-func deleteStorageProject(token, projectID string) error {
+// deleteStorageProject deletes a classic Storage project. A global
+// project's Storage child refuses a classic delete (409
+// GLOBAL_PROJECT_CHILD): when the global project holds nothing else, the
+// global project is deleted instead (which deletes the child).
+func deleteStorageProject(token string, item project) error {
+	globalID := strings.TrimSpace(item.GlobalProjectID)
+	if globalID == "" {
+		globalID, _ = projectChildOf(token, item.ID)
+	}
+	if globalID == "" {
+		return deleteClassicStorageProject(token, item.ID)
+	}
+	others, err := otherGlobalChildren(token, globalID, item.ID)
+	if err != nil {
+		return err
+	}
+	if others > 0 {
+		return fmt.Errorf("Storage project %s belongs to global project %s, which holds other resources: delete the Storage from the project canvas in the Dashboard, or delete the whole project", item.ID, globalID)
+	}
+	return deleteGlobalProject(token, globalID)
+}
+
+func deleteClassicStorageProject(token, projectID string) error {
 	return doJSONRequest(http.MethodDelete, apiHost+"/api/v1/projects/"+url.PathEscape(projectID)+"/delete", token, nil, nil)
 }
 

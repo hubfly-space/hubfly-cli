@@ -20,6 +20,7 @@ import (
 const storageUsageText = `Object Storage (S3-compatible buckets, objects, access keys, published assets and video):
   hubfly storage list [--org <id|slug>] [--json]
   hubfly storage create <name> [--region <id|name>] [--org <id|slug>] [--yes] [--json]
+                       (creates a global project holding Storage in the region)
   hubfly storage info [<project>] [--json]
   hubfly storage usage [<project>] [--json]
   hubfly storage delete <project> [--yes]
@@ -49,7 +50,7 @@ Assets and media:
   hubfly storage encode <bucket>/<key> [--max-height 360|480|720|1080] [--wait] [--project <p>] [--json]
   hubfly storage media [list] [--project <p>] [--json]
 
-<project> is a Storage project id or name. It may be omitted when you have exactly one Storage
+<project> is a Storage project id or name, or a global project id (gpj_…) with Storage. It may be omitted when you have exactly one Storage
 project, or set HUBFLY_STORAGE_PROJECT. Object paths are <bucket>/<key>. An S3 secret is printed
 once, when the key is created.
 
@@ -156,6 +157,7 @@ func fetchStorageProjects(token, organizationID string) ([]project, error) {
 	if err != nil {
 		return nil, err
 	}
+	all = withGlobalChildren(token, organizationID, "storage", all)
 	result := []project{}
 	for _, item := range all {
 		if isStorageProject(item) {
@@ -196,6 +198,7 @@ func resolveStorageProject(token, ref string, allowPrompt bool) (project, error)
 	if err != nil {
 		return project{}, err
 	}
+	all = withGlobalChildren(token, "", "storage", all)
 	candidates := []project{}
 	for _, item := range all {
 		if isStorageProject(item) {
@@ -208,7 +211,8 @@ func resolveStorageProject(token, ref string, allowPrompt bool) (project, error)
 			if item.ID == ref {
 				return item, nil
 			}
-			if strings.EqualFold(item.Name, ref) {
+			// A global project (gpj_…) matches its Storage children.
+			if strings.EqualFold(item.Name, ref) || (item.GlobalProjectID != "" && item.GlobalProjectID == ref) {
 				byName = append(byName, item)
 			}
 		}
@@ -579,7 +583,7 @@ func storageCreateFlow(args []string) error {
 		owner = fmt.Sprintf("organization %s (%s)", org.Name, org.Slug)
 	}
 	tw := tabwriter.NewWriter(quoteOut, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintf(tw, "Storage project:\t%s\n", name)
+	_, _ = fmt.Fprintf(tw, "Storage project:\t%s (new global project)\n", name)
 	_, _ = fmt.Fprintf(tw, "Region:\t%s, %s (%s)\n", chosen.Name, valueOrDash(chosen.Location), chosen.ID)
 	_, _ = fmt.Fprintf(tw, "Owner:\t%s\n", owner)
 	_ = tw.Flush()
@@ -608,6 +612,9 @@ func storageCreateFlow(args []string) error {
 	_, _ = fmt.Fprintf(rtOut, "Storage project '%s' is ready.\n", created.Name)
 	tw = tabwriter.NewWriter(rtOut, 0, 2, 2, ' ', 0)
 	_, _ = fmt.Fprintf(tw, "  ID:\t%s\n", created.ID)
+	if created.GlobalProjectID != "" {
+		_, _ = fmt.Fprintf(tw, "  Global project:\t%s\n", created.GlobalProjectID)
+	}
 	_, _ = fmt.Fprintf(tw, "  Region:\t%s\n", chosen.Name)
 	_, _ = fmt.Fprintf(tw, "  S3 endpoint:\t%s\n", storageEndpointLabel(overview.S3Endpoint))
 	_, _ = fmt.Fprintf(tw, "  Quota:\t%s\n", formatBytes(overview.QuotaBytes))
@@ -824,7 +831,7 @@ func storageDeleteFlow(args []string) error {
 			return nil
 		}
 	}
-	if err := deleteStorageProject(target.token, target.project.ID); err != nil {
+	if err := deleteStorageProject(target.token, target.project); err != nil {
 		return storageAPIError(err, "")
 	}
 	_, _ = fmt.Fprintf(rtOut, "Deleted Storage project '%s' (%s).\n", target.project.Name, target.project.ID)

@@ -39,6 +39,7 @@ const realtimeUsageText = `Managed Realtime (Pusher-compatible WebSockets with e
   hubfly realtime info <server> [--json]
   hubfly realtime create [<name>] [--size <preset>|--cpu <n> --memory <mib>] [--storage <gib>]
                          [--project <id|name|new>] [--app <name>] [--yes] [--no-wait] [--json]
+                         (a new project is a global project; --project gpj_… adds the server to one)
   hubfly realtime delete <server> [--yes] [--wait]
   hubfly realtime start|stop|restart <server> [--no-wait] [--json]
   hubfly realtime resize <server> [--size <preset>|--cpu <n> --memory <mib>] [--storage <gib>] [--yes] [--no-wait] [--json]
@@ -285,10 +286,13 @@ func fetchManagedProjects(token, projectRef string) ([]project, error) {
 	if err != nil {
 		return nil, err
 	}
+	all = withGlobalChildren(token, "", "managed", all)
 	matches := []project{}
 	for _, item := range all {
 		if projectRef != "" {
-			if item.ID == projectRef || strings.EqualFold(item.Name, projectRef) {
+			// A global project (gpj_…) matches its managed children.
+			if item.ID == projectRef || strings.EqualFold(item.Name, projectRef) ||
+				(item.GlobalProjectID != "" && item.GlobalProjectID == projectRef) {
 				matches = append(matches, item)
 			}
 			continue
@@ -805,6 +809,11 @@ func resolveRealtimeProject(token string, opts realtimeCreateOptions) (project, 
 	if strings.EqualFold(ref, "new") {
 		return project{}, true, nil
 	}
+	if isGlobalProjectID(ref) {
+		// The managed child is ensured once the user confirmed.
+		chosen, err := resolveGlobalProjectRef(token, ref)
+		return chosen, false, err
+	}
 	if ref != "" {
 		projects, err := fetchManagedProjects(token, ref)
 		if err != nil {
@@ -830,7 +839,7 @@ func resolveRealtimeProject(token string, opts realtimeCreateOptions) (project, 
 	for index, item := range managed {
 		_, _ = fmt.Fprintf(rtOut, "  %d) %s (%s)\n", index+1, item.Name, item.ID)
 	}
-	_, _ = fmt.Fprintf(rtOut, "  %d) New managed project\n", len(managed)+1)
+	_, _ = fmt.Fprintf(rtOut, "  %d) New project\n", len(managed)+1)
 	choice, err := promptNumber(fmt.Sprintf("Project [1-%d]: ", len(managed)+1), len(managed)+1)
 	if err != nil {
 		return project{}, false, err
@@ -879,7 +888,7 @@ func realtimeCreateFlow(args []string) error {
 	}
 	projectLabel := fmt.Sprintf("%s (%s)", target.Name, target.ID)
 	if createProject {
-		projectLabel = fmt.Sprintf("new managed project '%s' (HubFly chooses the region)", projectName)
+		projectLabel = fmt.Sprintf("new global project '%s' (HubFly places managed services)", projectName)
 	}
 	quoteOut := rtOut
 	if opts.JSON {
@@ -909,10 +918,14 @@ func realtimeCreateFlow(args []string) error {
 	if createProject {
 		created, createErr := createManagedProject(token, projectName)
 		if createErr != nil {
-			return fmt.Errorf("failed to create managed project: %w", createErr)
+			return fmt.Errorf("failed to create project: %w", createErr)
 		}
 		target = created
-		_, _ = fmt.Fprintf(rtErr, "Created managed project '%s' (%s).\n", created.Name, created.ID)
+		reportCreatedProject(created)
+	}
+	target, err = ensureGlobalTarget(token, target, globalChildRequest{Type: "managed", ManagedService: managedServiceRealtime})
+	if err != nil {
+		return err
 	}
 
 	body := map[string]any{

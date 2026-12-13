@@ -509,15 +509,23 @@ func TestRealtimeCreateConfirmation(t *testing.T) {
 func TestRealtimeCreateInNewManagedProject(t *testing.T) {
 	env := setupRealtimeTest(t)
 	installRealtimeCreateFixtures(env)
-	env.dash.ok("POST", "/api/v1/projects/create", map[string]any{"id": "p-man", "name": "chat2", "type": "managed"})
+	env.dash.ok("POST", "/api/v1/global-projects/create", map[string]any{"id": "gpj_chat", "kind": "global", "name": "chat2"})
+	env.dash.ok("POST", "/api/v1/global-projects/gpj_chat/children/ensure", map[string]any{"projectId": "p-man", "type": "managed", "regionId": "global", "created": true})
 	mustRun(t, "rt", "create", "chat2", "--project", "new", "--yes", "--json")
-	projects := env.dash.find("POST", "/api/v1/projects/create")
-	if len(projects) != 1 {
-		t.Fatalf("project create requests = %d", len(projects))
+	if legacy := env.dash.find("POST", "/api/v1/projects/create"); len(legacy) != 0 {
+		t.Fatalf("legacy project create requests = %d", len(legacy))
 	}
-	want := map[string]any{"name": "chat2", "type": "managed", "managedService": "realtime"}
-	if !reflect.DeepEqual(projects[0].Body, want) {
-		t.Fatalf("project body = %v, want %v", projects[0].Body, want)
+	projects := env.dash.find("POST", "/api/v1/global-projects/create")
+	if len(projects) != 1 || !reflect.DeepEqual(projects[0].Body, map[string]any{"name": "chat2"}) {
+		t.Fatalf("global project create requests = %+v", projects)
+	}
+	ensures := env.dash.find("POST", "/api/v1/global-projects/gpj_chat/children/ensure")
+	want := map[string]any{"type": "managed", "managedService": "realtime"}
+	if len(ensures) != 1 || !reflect.DeepEqual(ensures[0].Body, want) {
+		t.Fatalf("ensure requests = %+v, want body %v", ensures, want)
+	}
+	if !strings.Contains(env.errOut.String(), "Created global project 'chat2' (gpj_chat)") {
+		t.Fatalf("stderr should name the global project:\n%s", env.errOut.String())
 	}
 	var out map[string]any
 	if err := json.Unmarshal([]byte(env.out.String()), &out); err != nil {
