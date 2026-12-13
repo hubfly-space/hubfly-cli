@@ -141,25 +141,251 @@ func fetchGlobalProject(token, globalProjectID string) (globalProjectSummary, er
 }
 
 func ensureGlobalProjectChild(token, globalProjectID, childType, regionID string) (globalProjectChild, error) {
-	body := map[string]any{"type": childType}
-	if regionID != "" {
-		body["regionId"] = regionID
+	return ensureGlobalProjectChildFor(token, globalProjectID, globalChildRequest{Type: childType, RegionID: regionID})
+}
+
+// globalChildRequest is the body of POST .../children/ensure: type is cell,
+// box, storage or managed; managed services take managedService (database,
+// realtime or stream) instead of a region.
+type globalChildRequest struct {
+	Type           string
+	RegionID       string
+	ManagedService string
+}
+
+func ensureGlobalProjectChildFor(token, globalProjectID string, req globalChildRequest) (globalProjectChild, error) {
+	body := map[string]any{"type": req.Type}
+	if req.RegionID != "" {
+		body["regionId"] = req.RegionID
+	}
+	if req.ManagedService != "" {
+		body["managedService"] = req.ManagedService
 	}
 	var payload globalProjectChild
 	err := doJSONRequest(http.MethodPost, globalProjectPath(globalProjectID)+"/children/ensure", token, body, &payload)
+	if err == nil && strings.TrimSpace(payload.ProjectID) == "" {
+		err = fmt.Errorf("global project %s returned no %s project", globalProjectID, req.Type)
+	}
 	return payload, globalProjectAPIError(err)
+}
+
+func createGlobalProject(token, name, orgID string) (globalProjectSummary, error) {
+	body := map[string]any{"name": name}
+	if orgID != "" {
+		body["organizationId"] = orgID
+	}
+	var payload globalProjectSummary
+	err := doJSONRequest(http.MethodPost, apiHost+"/api/v1/global-projects/create", token, body, &payload)
+	if err == nil && !isGlobalProjectID(payload.ID) {
+		err = fmt.Errorf("creating global project %q returned no project id", name)
+	}
+	return payload, globalProjectAPIError(err)
+}
+
+func deleteGlobalProject(token, globalProjectID string) error {
+	return globalProjectAPIError(doJSONRequest(http.MethodDelete, globalProjectPath(globalProjectID)+"/delete", token, nil, nil))
+}
+
+// globalChildProject is the project the product endpoints take for a global
+// project's child: the child id, named after the global project.
+func globalChildProject(summary globalProjectSummary, child globalProjectChild) project {
+	item := project{
+		ID:              strings.TrimSpace(child.ProjectID),
+		Name:            summary.Name,
+		Type:            child.Type,
+		GlobalProjectID: summary.ID,
+	}
+	if child.RegionID != "" && child.RegionID != "global" {
+		item.RegionID = child.RegionID
+		item.Region.ID = child.RegionID
+		for _, r := range summary.Regions {
+			if r.ID == child.RegionID {
+				item.Region.Name, item.Region.Location = r.Name, r.Location
+				item.RegionName, item.RegionLocation = r.Name, r.Location
+			}
+		}
+	}
+	return item
+}
+
+// createGlobalProjectWith creates a global project named name (owned by
+// orgID, or the caller when empty) and its first child, and returns the
+// child, which the product endpoints take as the project id. When the child
+// can't be created the new, empty global project is deleted again.
+//
+// Servers without global projects (404, GLOBAL_PROJECTS_UNAVAILABLE) fall
+// back to legacy: classic is called and its project returned. A scoped or
+// machine token gets 403 GLOBAL_PROJECT_SCOPED_TOKEN with a hint to log in.
+func createGlobalProjectWith(token, name, orgID string, req globalChildRequest, classic func() (project, error)) (project, error) {
+	summary, err := createGlobalProject(token, name, orgID)
+	if err != nil {
+		if classic != nil && globalProjectCreateUnavailable(err) {
+			debugf("global projects unavailable, creating a classic project: %v", err)
+			return classic()
+		}
+		return project{}, err
+	}
+	child, err := ensureGlobalProjectChildFor(token, summary.ID, req)
+	if err != nil {
+		if cleanupErr := deleteGlobalProject(token, summary.ID); cleanupErr != nil {
+			return project{}, fmt.Errorf("%w\n(the empty global project %s could not be deleted: %v)", err, summary.ID, cleanupErr)
+		}
+		return project{}, err
+	}
+	if child.Type == "" {
+		child.Type = req.Type
+	}
+	return globalChildProject(summary, child), nil
+}
+
+// reportCreatedProject tells the user (on stderr) which project a command
+// created: a global project and the child the resource goes to, or a classic
+// project where global projects are unavailable.
+func reportCreatedProject(created project) {
+	if created.GlobalProjectID != "" {
+		_, _ = fmt.Fprintf(rtErr, "Created global project '%s' (%s).\n", created.Name, created.GlobalProjectID)
+		return
+	}
+	_, _ = fmt.Fprintf(rtErr, "Created project '%s' (%s).\n", created.Name, created.ID)
+}
+
+// globalProjectCreateUnavailable reports a server without global projects
+// for this owner (an older Dashboard, or the gate closed).
+func globalProjectCreateUnavailable(err error) bool {
+	var apiErr *apiError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.Status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return apiErr.Code == "" || apiErr.Code == "GLOBAL_PROJECTS_UNAVAILABLE" || apiErr.Code == "NOT_FOUND"
+	}
+	return false
+}
+
+// resolveGlobalProjectRef returns a global project (by gpj_ id) as a project
+// whose ID is still the gpj_ id: ensureGlobalTarget turns it into the right
+// child once the user confirmed.
+func resolveGlobalProjectRef(token, globalProjectID string) (project, error) {
+	summary, err := fetchGlobalProject(token, globalProjectID)
+	if err != nil {
+		return project{}, err
+	}
+	id := firstNonEmpty(summary.ID, strings.TrimSpace(globalProjectID))
+	return project{ID: id, Name: summary.Name, Type: "global", GlobalProjectID: id}, nil
+}
+
+// ensureGlobalTarget replaces a global project (gpj_ id) by its child for
+// req, creating the child on first use. Other projects pass through.
+func ensureGlobalTarget(token string, target project, req globalChildRequest) (project, error) {
+	if !isGlobalProjectID(target.ID) {
+		return target, nil
+	}
+	child, err := ensureGlobalProjectChildFor(token, target.ID, req)
+	if err != nil {
+		return project{}, err
+	}
+	if child.Type == "" {
+		child.Type = req.Type
+	}
+	return globalChildProject(globalProjectSummary{ID: target.ID, Name: target.Name}, child), nil
+}
+
+// fetchGlobalChildren lists the children of one type across the caller's
+// global projects (or one organization's), each named after its global
+// project. Servers or tokens without global projects yield none.
+func fetchGlobalChildren(token, orgID, childType string) ([]project, error) {
+	globals, err := fetchGlobalProjects(token, orgID)
+	if err != nil || len(globals) == 0 {
+		return nil, err
+	}
+	perProject := make([][]globalProjectChild, len(globals))
+	errs := fanOut(len(globals), func(index int) error {
+		children, listErr := fetchGlobalProjectChildren(token, globals[index].ID)
+		perProject[index] = children
+		return listErr
+	})
+	result := []project{}
+	for index, summary := range globals {
+		if errs[index] != nil {
+			debugf("skipping global project %s: %v", summary.ID, errs[index])
+			continue
+		}
+		for _, child := range perProject[index] {
+			if child.Type == childType {
+				result = append(result, globalChildProject(summary, child))
+			}
+		}
+	}
+	return result, nil
+}
+
+func fetchGlobalProjectChildren(token, globalProjectID string) ([]globalProjectChild, error) {
+	var graph struct {
+		Children []globalProjectChild `json:"children"`
+	}
+	if err := doJSONRequest(http.MethodGet, globalProjectPath(globalProjectID)+"/graph", token, nil, &graph); err != nil {
+		return nil, globalProjectAPIError(err)
+	}
+	return graph.Children, nil
+}
+
+// otherGlobalChildren counts the children of a global project besides
+// childID: placement children, and child nodes of the canvas graph (a Mail
+// child is a node only).
+func otherGlobalChildren(token, globalProjectID, childID string) (int, error) {
+	var graph struct {
+		Children []globalProjectChild `json:"children"`
+		Nodes    []struct {
+			ID string `json:"id"`
+		} `json:"nodes"`
+	}
+	if err := doJSONRequest(http.MethodGet, globalProjectPath(globalProjectID)+"/graph", token, nil, &graph); err != nil {
+		return 0, globalProjectAPIError(err)
+	}
+	others := map[string]bool{}
+	for _, child := range graph.Children {
+		if child.ProjectID != childID {
+			others[child.ProjectID] = true
+		}
+	}
+	for _, node := range graph.Nodes {
+		if id, ok := strings.CutPrefix(node.ID, "project:"); ok && id != childID {
+			others[id] = true
+		}
+	}
+	return len(others), nil
+}
+
+// withGlobalChildren appends the children of childType of the caller's
+// global projects to classic projects, skipping ids already listed (an
+// older engine lists children as classic projects).
+func withGlobalChildren(token, orgID, childType string, classic []project) []project {
+	children, err := fetchGlobalChildren(token, orgID, childType)
+	if err != nil {
+		debugf("could not list global projects: %v", err)
+		return classic
+	}
+	seen := make(map[string]bool, len(classic))
+	for _, item := range classic {
+		seen[item.ID] = true
+	}
+	for _, child := range children {
+		if !seen[child.ID] {
+			classic = append(classic, child)
+		}
+	}
+	return classic
 }
 
 // findGlobalProjectChild looks up an existing child without creating one
 // (for dry runs): the canvas graph lists every child.
 func findGlobalProjectChild(token, globalProjectID, childType, regionID string) (globalProjectChild, bool, error) {
-	var graph struct {
-		Children []globalProjectChild `json:"children"`
+	children, err := fetchGlobalProjectChildren(token, globalProjectID)
+	if err != nil {
+		return globalProjectChild{}, false, err
 	}
-	if err := doJSONRequest(http.MethodGet, globalProjectPath(globalProjectID)+"/graph", token, nil, &graph); err != nil {
-		return globalProjectChild{}, false, globalProjectAPIError(err)
-	}
-	for _, child := range graph.Children {
+	for _, child := range children {
 		if child.Type == childType && child.RegionID == regionID {
 			return child, true, nil
 		}

@@ -415,10 +415,17 @@ func createManagedProject(token, name string) (project, error) {
 	return createManagedProjectFor(token, name, managedServiceRealtime)
 }
 
-// createManagedProjectFor creates a managed project placed for one service
-// ("database" or "realtime"). HubFly places managed projects itself (the API
-// ignores a requested region).
+// createManagedProjectFor creates a global project with a managed child
+// placed for one service ("database", "realtime" or "stream") and returns
+// the child. HubFly places managed services itself (no region). Servers
+// without global projects get a classic managed project.
 func createManagedProjectFor(token, name, service string) (project, error) {
+	return createGlobalProjectWith(token, name, "",
+		globalChildRequest{Type: "managed", ManagedService: service},
+		func() (project, error) { return createClassicManagedProject(token, name, service) })
+}
+
+func createClassicManagedProject(token, name, service string) (project, error) {
 	body := map[string]any{
 		"name":           name,
 		"type":           "managed",
