@@ -862,9 +862,10 @@ func createProjectBinding(token, projectDir string, cfg *deployConfigFile, opts 
 		return err
 	}
 
+	reportCreatedProject(createdProject)
 	cfg.Project.ID = createdProject.ID
-	cfg.Project.Name = createdProject.Name
-	cfg.Project.Region = createdProject.Region.ID
+	cfg.Project.Name = firstNonEmpty(createdProject.Name, projectName)
+	cfg.Project.Region = firstNonEmpty(createdProject.Region.ID, selectedRegion.ID)
 	return nil
 }
 

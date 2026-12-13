@@ -556,6 +556,11 @@ func resolveDBProject(token string, opts dbCreateOptions) (project, bool, error)
 	if strings.EqualFold(ref, "new") {
 		return project{}, true, nil
 	}
+	if isGlobalProjectID(ref) {
+		// The managed child is ensured once the user confirmed.
+		chosen, err := resolveGlobalProjectRef(token, ref)
+		return chosen, false, err
+	}
 	if ref != "" {
 		projects, err := fetchManagedProjects(token, ref)
 		if err != nil {
@@ -581,7 +586,7 @@ func resolveDBProject(token string, opts dbCreateOptions) (project, bool, error)
 	for index, item := range managed {
 		_, _ = fmt.Fprintf(rtOut, "  %d) %s (%s)\n", index+1, item.Name, item.ID)
 	}
-	_, _ = fmt.Fprintf(rtOut, "  %d) New managed project\n", len(managed)+1)
+	_, _ = fmt.Fprintf(rtOut, "  %d) New project\n", len(managed)+1)
 	choice, err := promptNumber(fmt.Sprintf("Project [1-%d]: ", len(managed)+1), len(managed)+1)
 	if err != nil {
 		return project{}, false, err
@@ -664,7 +669,7 @@ func dbCreateFlow(args []string) error {
 	}
 	projectLabel := fmt.Sprintf("%s (%s)", target.Name, target.ID)
 	if createProject {
-		projectLabel = fmt.Sprintf("new managed project '%s' (HubFly chooses the region)", projectName)
+		projectLabel = fmt.Sprintf("new global project '%s' (HubFly places managed services)", projectName)
 	}
 	network := "public, open to all addresses (TLS required)"
 	switch {
@@ -703,10 +708,14 @@ func dbCreateFlow(args []string) error {
 	if createProject {
 		created, createErr := createManagedProjectFor(token, projectName, managedServiceDatabase)
 		if createErr != nil {
-			return fmt.Errorf("failed to create managed project: %w", createErr)
+			return fmt.Errorf("failed to create project: %w", createErr)
 		}
 		target = created
-		_, _ = fmt.Fprintf(rtErr, "Created managed project '%s' (%s).\n", created.Name, created.ID)
+		reportCreatedProject(created)
+	}
+	target, err = ensureGlobalTarget(token, target, globalChildRequest{Type: "managed", ManagedService: managedServiceDatabase})
+	if err != nil {
+		return err
 	}
 
 	entries := make([]map[string]any, 0, len(allowlist))

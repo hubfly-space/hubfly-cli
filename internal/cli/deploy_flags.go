@@ -85,6 +85,10 @@ usage: hubfly deploy [advanced|plan|pull] [--advanced] [--project <id|name|new>]
                      [--yes] [--config <path>] [--detach] [--dockerfile <path>]
                      [--builder-version <tag>] [--mode smart|replace] [--force-new] [--json]
 
+Without a project, deploy creates a global project (one project across
+regions) with a Cell in the chosen region; --project gpj_… --region <region>
+deploys into an existing global project.
+
 Uploads resume after network drops; Ctrl-C stops cleanly and says what is
 left on Hubfly. Files matched by .dockerignore or .hubflyignore stay out of
 the build context.
