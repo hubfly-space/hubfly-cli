@@ -204,7 +204,8 @@ func TestStorageCreateFiltersRegionsAndWaits(t *testing.T) {
 		{"id": "r-cell", "name": "Lagos", "location": "NG", "products": map[string]any{"cell": true, "storage": false}},
 		{"id": "r-st", "name": "Kigali", "location": "RW", "products": map[string]any{"cell": true, "storage": true}},
 	})
-	env.dash.ok("POST", "/api/v1/projects/create", map[string]any{"id": "st-9", "name": "assets", "type": "storage"})
+	env.dash.ok("POST", "/api/v1/global-projects/create", map[string]any{"id": "gpj_assets", "kind": "global", "name": "assets"})
+	env.dash.ok("POST", "/api/v1/global-projects/gpj_assets/children/ensure", map[string]any{"projectId": "st-9", "type": "storage", "regionId": "r-st", "created": true})
 	polls := 0
 	env.dash.on("GET", "/api/v1/projects/st-9/storage", func(rtRecorded) (int, any) {
 		polls++
@@ -221,14 +222,21 @@ func TestStorageCreateFiltersRegionsAndWaits(t *testing.T) {
 	if err := runErr("storage", "create", "assets"); err == nil || !strings.Contains(err.Error(), "--yes") {
 		t.Fatalf("confirmation error = %v", err)
 	}
-	if len(env.dash.find("POST", "/api/v1/projects/create")) != 0 {
+	if len(env.dash.find("POST", "/api/v1/global-projects/create")) != 0 {
 		t.Fatal("project created without confirmation")
 	}
 	env.out.buf.Reset()
 	mustRun(t, "storage", "create", "assets", "--yes", "--json")
-	created := env.dash.find("POST", "/api/v1/projects/create")
-	if len(created) != 1 || created[0].Body["type"] != "storage" || created[0].Body["regionId"] != "r-st" || created[0].Body["name"] != "assets" {
+	if legacy := env.dash.find("POST", "/api/v1/projects/create"); len(legacy) != 0 {
+		t.Fatalf("legacy create requests = %+v", legacy)
+	}
+	created := env.dash.find("POST", "/api/v1/global-projects/create")
+	if len(created) != 1 || created[0].Body["name"] != "assets" {
 		t.Fatalf("create requests = %+v", created)
+	}
+	ensures := env.dash.find("POST", "/api/v1/global-projects/gpj_assets/children/ensure")
+	if len(ensures) != 1 || ensures[0].Body["type"] != "storage" || ensures[0].Body["regionId"] != "r-st" {
+		t.Fatalf("ensure requests = %+v", ensures)
 	}
 	var out map[string]any
 	if err := json.Unmarshal([]byte(env.out.String()), &out); err != nil {
@@ -236,6 +244,9 @@ func TestStorageCreateFiltersRegionsAndWaits(t *testing.T) {
 	}
 	if polls < 2 || out["storage"].(map[string]any)["state"] != "active" {
 		t.Fatalf("polls = %d, out = %v", polls, out)
+	}
+	if project := out["project"].(map[string]any); project["id"] != "st-9" || project["globalProjectId"] != "gpj_assets" {
+		t.Fatalf("project = %v", project)
 	}
 }
 

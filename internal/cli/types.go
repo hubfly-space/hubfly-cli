@@ -75,6 +75,8 @@ type project struct {
 	RegionID       string `json:"regionId"`
 	RegionName     string `json:"regionName"`
 	RegionLocation string `json:"regionLocation"`
+	// GlobalProjectID is set on a global project's hidden child (gpj_…).
+	GlobalProjectID string `json:"globalProjectId,omitempty"`
 }
 
 type projectsResponse struct {
